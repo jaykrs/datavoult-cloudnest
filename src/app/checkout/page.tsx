@@ -107,11 +107,12 @@ function CheckoutForm() {
         });
         const data = await res.json();
 
-        if (res.ok) {
+        if (res.status === 202) {
+          // Payment is still being captured; wait and retry below.
+        } else if (res.ok) {
           router.push(`/checkout/success?sub=${data.data?.subscription?.id ?? ''}`);
           return;
-        }
-        if (res.status !== 202) {
+        } else {
           setError(data.error || 'We could not confirm your payment. If you were charged, please contact support.');
           setProcessing(false);
           return;

@@ -5,6 +5,7 @@ import { apiSuccess, apiError } from '@/lib/api';
 import { stripStock } from '@/lib/inventory';
 import { requireAuth } from '@/lib/auth';
 import { safeEqual } from '@/lib/crypto';
+import { CURRENCY } from '@/lib/currency';
 import { fulfillPayment, FulfillmentError } from '@/lib/fulfillment';
 import { getRazorpay, parseOrderNotes, mapPaymentMethod } from '@/lib/razorpay';
 import { publicServiceConfig } from '@/lib/serializers';
@@ -45,10 +46,8 @@ export async function POST(req: NextRequest) {
 
     // 2. Read the order and payment from Razorpay itself.
     const razorpay = getRazorpay();
-    const [order, payment] = await Promise.all([
-      razorpay.orders.fetch(razorpay_order_id),
-      razorpay.payments.fetch(razorpay_payment_id),
-    ]);
+    const order = await razorpay.orders.fetch(razorpay_order_id);
+    let payment = await razorpay.payments.fetch(razorpay_payment_id);
 
     const notes = parseOrderNotes(order.notes);
     if (!notes) return apiError('Unrecognised order', 400);
@@ -56,6 +55,14 @@ export async function POST(req: NextRequest) {
     if (payment.order_id !== razorpay_order_id) return apiError('Payment does not belong to this order', 400);
 
     if (payment.status === 'failed') return apiError('The payment failed. You have not been charged.', 402);
+    // Capture authorised payments here when account auto-capture is off or delayed (e.g. test mode / localhost without webhooks).
+    if (payment.status === 'authorized' && Number(payment.amount) === Number(order.amount)) {
+      try {
+        payment = await razorpay.payments.capture(razorpay_payment_id, Number(payment.amount), payment.currency || CURRENCY);
+      } catch {
+        payment = await razorpay.payments.fetch(razorpay_payment_id);
+      }
+    }
     if (payment.status !== 'captured') {
       // Authorised but not yet captured: the webhook fulfils it on capture.
       // The client retries this call, which is safe.
